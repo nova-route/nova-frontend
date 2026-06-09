@@ -384,10 +384,6 @@ If experiencing CORS errors, verify the backend has CORS enabled (default in our
 
 MIT License - See LICENSE file for details
 
-## Support & Contributions
-
-For issues, feature requests, or contributions, please visit the [GitHub repository](https://github.com/nova-route/nova-frontend).
-
 ---
 
-**NovaRoute Frontend v1.0.0** | Grant Submission PoC for GrantFox
+**NovaRoute Frontend v1.0.0** 
