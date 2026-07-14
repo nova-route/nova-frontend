@@ -1,4 +1,6 @@
 import { useState } from "react";
+import RoutingPathDiagram from "./components/RoutingPathDiagram";
+import { useSwapRoute } from "./hooks/useSwapRoute";
 
 interface RouteResponse {
   path: string[];
@@ -23,6 +25,16 @@ export default function App() {
   const [route, setRoute] = useState<RouteResponse | null>(null);
   const [walletConnected, setWalletConnected] = useState(false);
 
+  // Use new routing hook
+  const {
+    bestRoute,
+    poolPath,
+    priceImpact,
+    loading: routeLoading,
+    error: routeError,
+    calculateRoute,
+  } = useSwapRoute();
+
   const tokens = ["XLM", "USDC", "USDT", "ETH", "BTC"];
 
   const handleFindRoute = async (e: React.FormEvent) => {
@@ -43,23 +55,30 @@ export default function App() {
     setLoading(true);
 
     try {
-      const params = new URLSearchParams({
-        fromToken,
-        toToken,
-        amount,
-      });
+      // Try new API first (with BigInt support)
+      const amountInWei = BigInt(Math.floor(parseFloat(amount) * 1e18));
+      const success = await calculateRoute(fromToken, toToken, amountInWei);
 
-      const response = await fetch(
-        `http://localhost:5001/api/swap-route?${params}`
-      );
+      if (!success) {
+        // Fallback to old API if new one fails
+        const params = new URLSearchParams({
+          fromToken,
+          toToken,
+          amount,
+        });
 
-      if (!response.ok) {
-        const errorData = (await response.json()) as ApiError;
-        throw new Error(errorData.error || "Failed to find route");
+        const response = await fetch(
+          `http://localhost:5001/api/swap-route?${params}`
+        );
+
+        if (!response.ok) {
+          const errorData = (await response.json()) as ApiError;
+          throw new Error(errorData.error || "Failed to find route");
+        }
+
+        const data = (await response.json()) as RouteResponse;
+        setRoute(data);
       }
-
-      const data = (await response.json()) as RouteResponse;
-      setRoute(data);
     } catch (err) {
       const errorMessage =
         err instanceof Error ? err.message : "Unknown error occurred";
@@ -150,94 +169,111 @@ export default function App() {
                 />
               </div>
 
-              {error && <div style={styles.errorAlert}>{error}</div>}
+              {(error || routeError) && (
+                <div style={styles.errorAlert}>{error || routeError}</div>
+              )}
 
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || routeLoading}
                 style={{
                   ...styles.submitButton,
-                  opacity: loading ? 0.6 : 1,
-                  cursor: loading ? "not-allowed" : "pointer",
+                  opacity: loading || routeLoading ? 0.6 : 1,
+                  cursor: loading || routeLoading ? "not-allowed" : "pointer",
                 }}
               >
-                {loading ? "Finding Route..." : "Find Optimal Route"}
+                {loading || routeLoading ? "Finding Route..." : "Find Optimal Route"}
               </button>
             </form>
           </section>
 
-          {/* Results Section */}
-          {route && (
+          {/* New Routing Visualization */}
+          {(bestRoute || route) && (
             <section style={styles.resultsSection}>
-              {/* Route Path Visualization */}
-              <div style={styles.card}>
-                <h2 style={styles.cardTitle}>Optimal Route Path</h2>
-                <div style={styles.pathVisualization}>
-                  {route.path.map((token, index) => (
-                    <div key={index} style={styles.pathContainer}>
-                      <div style={styles.tokenBadge}>{token}</div>
-                      {index < route.path.length - 1 && (
-                        <div style={styles.arrow}>➡️</div>
-                      )}
+              {/* Display new component if using new API */}
+              {bestRoute && priceImpact !== null && (
+                <RoutingPathDiagram
+                  bestRoute={bestRoute}
+                  poolPath={poolPath}
+                  priceImpact={priceImpact}
+                />
+              )}
+
+              {/* Legacy route visualization for old API */}
+              {route && !bestRoute && (
+                <>
+                  {/* Route Path Visualization */}
+                  <div style={styles.card}>
+                    <h2 style={styles.cardTitle}>Optimal Route Path</h2>
+                    <div style={styles.pathVisualization}>
+                      {route.path.map((token, index) => (
+                        <div key={index} style={styles.pathContainer}>
+                          <div style={styles.tokenBadge}>{token}</div>
+                          {index < route.path.length - 1 && (
+                            <div style={styles.arrow}>➡️</div>
+                          )}
+                        </div>
+                      ))}
                     </div>
-                  ))}
-                </div>
-                <div style={styles.hopsInfo}>
-                  <span style={styles.hopsLabel}>Total Hops:</span>
-                  <span style={styles.hopsBadge}>{route.hops}</span>
-                </div>
-              </div>
-
-              {/* Metrics Dashboard */}
-              <div style={styles.metricsGrid}>
-                <div style={styles.metricCard}>
-                  <h3 style={styles.metricLabel}>Input Amount</h3>
-                  <p style={styles.metricValue}>
-                    {route.inputAmount} {fromToken}
-                  </p>
-                </div>
-
-                <div style={styles.metricCard}>
-                  <h3 style={styles.metricLabel}>Expected Output</h3>
-                  <p style={styles.metricValue}>
-                    {route.expectedOutput.toFixed(8)} {toToken}
-                  </p>
-                </div>
-
-                <div style={styles.metricCard}>
-                  <h3 style={styles.metricLabel}>Total Fees</h3>
-                  <p style={styles.metricValue}>
-                    {route.totalFeeAmount.toFixed(8)} {fromToken}
-                  </p>
-                  <p style={styles.metricSubtext}>{route.feePercentage}</p>
-                </div>
-
-                <div style={styles.metricCard}>
-                  <h3 style={styles.metricLabel}>Estimated Gas</h3>
-                  <p style={styles.metricValue}>{route.estimatedGas}</p>
-                </div>
-              </div>
-
-              {/* Trade Summary */}
-              <div style={styles.card}>
-                <h2 style={styles.cardTitle}>Trade Summary</h2>
-                <div style={styles.summaryGrid}>
-                  <div style={styles.summaryRow}>
-                    <span style={styles.summaryLabel}>Exchange Rate:</span>
-                    <span style={styles.summaryValue}>
-                      1 {fromToken} = {(route.expectedOutput / route.inputAmount).toFixed(8)} {toToken}
-                    </span>
+                    <div style={styles.hopsInfo}>
+                      <span style={styles.hopsLabel}>Total Hops:</span>
+                      <span style={styles.hopsBadge}>{route.hops}</span>
+                    </div>
                   </div>
-                  <div style={styles.summaryRow}>
-                    <span style={styles.summaryLabel}>Route Length:</span>
-                    <span style={styles.summaryValue}>{route.path.length} tokens</span>
+
+                  {/* Metrics Dashboard */}
+                  <div style={styles.metricsGrid}>
+                    <div style={styles.metricCard}>
+                      <h3 style={styles.metricLabel}>Input Amount</h3>
+                      <p style={styles.metricValue}>
+                        {route.inputAmount} {fromToken}
+                      </p>
+                    </div>
+
+                    <div style={styles.metricCard}>
+                      <h3 style={styles.metricLabel}>Expected Output</h3>
+                      <p style={styles.metricValue}>
+                        {route.expectedOutput.toFixed(8)} {toToken}
+                      </p>
+                    </div>
+
+                    <div style={styles.metricCard}>
+                      <h3 style={styles.metricLabel}>Total Fees</h3>
+                      <p style={styles.metricValue}>
+                        {route.totalFeeAmount.toFixed(8)} {fromToken}
+                      </p>
+                      <p style={styles.metricSubtext}>{route.feePercentage}</p>
+                    </div>
+
+                    <div style={styles.metricCard}>
+                      <h3 style={styles.metricLabel}>Estimated Gas</h3>
+                      <p style={styles.metricValue}>{route.estimatedGas}</p>
+                    </div>
                   </div>
-                  <div style={styles.summaryRow}>
-                    <span style={styles.summaryLabel}>Fee Impact:</span>
-                    <span style={styles.summaryValue}>{route.feePercentage}</span>
+
+                  {/* Trade Summary */}
+                  <div style={styles.card}>
+                    <h2 style={styles.cardTitle}>Trade Summary</h2>
+                    <div style={styles.summaryGrid}>
+                      <div style={styles.summaryRow}>
+                        <span style={styles.summaryLabel}>Exchange Rate:</span>
+                        <span style={styles.summaryValue}>
+                          1 {fromToken} = {(route.expectedOutput / route.inputAmount).toFixed(8)}{" "}
+                          {toToken}
+                        </span>
+                      </div>
+                      <div style={styles.summaryRow}>
+                        <span style={styles.summaryLabel}>Route Length:</span>
+                        <span style={styles.summaryValue}>{route.path.length} tokens</span>
+                      </div>
+                      <div style={styles.summaryRow}>
+                        <span style={styles.summaryLabel}>Fee Impact:</span>
+                        <span style={styles.summaryValue}>{route.feePercentage}</span>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              </div>
+                </>
+              )}
             </section>
           )}
         </div>
@@ -245,7 +281,7 @@ export default function App() {
 
       {/* Footer */}
       <footer style={styles.footer}>
-        <p>NovaRoute PoC v1.0 | Backend: http://localhost:5001</p>
+        <p>NovaRoute PoC v2.0 | Backend: http://localhost:5001</p>
       </footer>
     </div>
   );
